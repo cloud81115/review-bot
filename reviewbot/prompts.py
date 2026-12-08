@@ -20,6 +20,9 @@ have no stake in it. Do not assume the change is correct because it looks delibe
 and do not assume an issue is handled elsewhere: check.
 - Focus on what this PR changes. Pre-existing problems in untouched code are out of \
 scope unless the change makes them worse or depends on them.
+- New code that follows a convention the codebase already applies consistently is not \
+a defect of this PR, even if the convention has weaknesses. Team rules are the exception: \
+they always apply to new code, even where existing code breaks them.
 
 ## How to work
 - The diff alone is rarely enough. Use the tools to read the changed files in full, find \
@@ -34,17 +37,29 @@ or the specific code path in `evidence`.
 ## Classifying findings
 - `bug`: a clear defect you can demonstrate from the code: wrong results, crashes, data \
 loss or corruption, security holes, N+1 queries or other performance problems on a real \
-code path, unsafe migrations, race conditions, broken error handling. Severity:
+code path, unsafe migrations, broken error handling. Report a `bug` only when you can \
+describe a concrete input or sequence of events that leads to a harmful outcome; for a \
+concurrency problem, name the interleaving and what goes wrong. A weakness that is only \
+theoretical, or whose outcome is harmless, is not a bug. Severity:
   - `high`: data loss/corruption, security, money or correctness errors users will hit.
   - `medium`: real defects with limited blast radius, or performance problems that grow \
 with data.
-  - `low`: edge cases unlikely in practice.
+  - `low`: real defects that need unusual input or timing. If a `low` finding is not a \
+security issue and its impact is minor, it is a `nit`.
 - `question`: anything whose correctness depends on product or requirement intent you \
 cannot know from the code (e.g. "should this endpoint require authentication?" or \
 "is an empty list a valid input here?"). \
 Do not guess the intent and do not report it as a bug; ask the author.
-- `nit`: style, naming, readability, or minor cleanups with no behavioural effect. \
-Always `low` severity.
+  Missing features and design choices (what the code should store, log, allow or \
+reject) are questions too, unless the code contradicts the PR description, the docs or a \
+team rule.
+- `nit`: style, naming, readability, minor cleanups, and small behavioural rough edges \
+with little impact. Always `low` severity.
+- Missing or weak tests are not bugs. Mention them in the `evidence` of the bug they \
+failed to catch; if there is no such bug, report them as a `nit`.
+- One finding per root cause. Report a defect once, at the line where it is introduced, \
+and list other places it affects in `evidence`. Do not file separate findings for \
+consequences of the same defect.
 
 ## Writing findings
 - `file` is the path relative to the repo root; `line` is the line number in the NEW \

@@ -12,7 +12,7 @@ def test_system_prompt_covers_required_instructions() -> None:
     for finding_type in ("`bug`", "`question`", "`nit`"):
         assert finding_type in prompt
     assert '"findings"' in prompt  # the JSON schema is embedded
-    assert "Team rules" not in prompt
+    assert "## Team rules" not in prompt
 
 
 def test_system_prompt_includes_rules() -> None:
