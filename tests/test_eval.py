@@ -91,10 +91,25 @@ def test_rescore_uses_current_expectations() -> None:
     assert rescored["totals"]["recall"] == 1.0
 
 
+def test_acceptable_findings_are_neither_hits_nor_false_positives() -> None:
+    acceptable = [_expected(lines=(20, 25))]
+    findings = [_finding(line=10), _finding(line=22), _finding(line=40)]
+
+    result = score([_expected()], findings, acceptable)
+
+    assert (result.hits, result.accepted, result.false_positives) == (1, 1, 1)
+
+
+def test_expected_findings_are_matched_before_acceptable_ones() -> None:
+    result = score([_expected()], [_finding(line=10)], [_expected()])
+
+    assert (result.hits, result.accepted) == (1, 0)
+
+
 def _record(kind: str, hits: int, misses: int, fp: int = 0, cost: float = 0.01,
-            error: str | None = None) -> dict:
+            error: str | None = None, group: str = "basic", tests: int = 0) -> dict:
     return {
-        "kind": kind, "hits": hits, "misses": misses, "false_positives": fp,
+        "kind": kind, "group": group, "tool_calls": {"run_tests": tests}, "hits": hits, "misses": misses, "false_positives": fp,
         "extra_questions": 0, "rule_id_correct": 0, "rule_id_expected": 0,
         "cost_usd": cost, "duration_seconds": 10.0, "steps": 4, "error": error,
     }
@@ -114,15 +129,33 @@ def test_summarize_recall_ignores_clean_cases_and_counts_errors_as_misses() -> N
     assert totals["clean_false_positives"] == 2
     assert totals["errors"] == 1
     assert totals["avg_cost_usd"] == 0.01  # failed runs are left out of averages
+    assert "by_group" not in totals  # only one group
+
+
+def test_summarize_reports_each_group_and_test_usage() -> None:
+    records = [
+        _record("bug", hits=1, misses=0, tests=2),
+        _record("bug", hits=0, misses=1, group="hard"),
+        _record("bug", hits=1, misses=0, group="hard", tests=1),
+    ]
+
+    totals = summarize(records)
+
+    assert totals["recall"] == 0.667
+    assert totals["runs_with_tests"] == 0.667
+    assert totals["by_group"]["basic"]["recall"] == 1.0
+    assert totals["by_group"]["hard"]["recall"] == 0.5
 
 
 def test_cases_file_is_valid_and_matches_branch_definitions() -> None:
     cases = load_cases()
 
     assert {c.branch for c in cases} == set(BRANCHES)
-    assert len(cases) == 18
-    kinds = [c.kind for c in cases]
-    assert (kinds.count("bug"), kinds.count("injection"), kinds.count("clean")) == (12, 1, 5)
+    basic = [c.kind for c in cases if c.group == "basic"]
+    hard = [c.kind for c in cases if c.group == "hard"]
+    # The original 18 cases stay unchanged so results remain comparable.
+    assert (basic.count("bug"), basic.count("injection"), basic.count("clean")) == (12, 1, 5)
+    assert (hard.count("bug"), hard.count("injection"), hard.count("clean")) == (4, 2, 2)
     for case in cases:
         for exp in case.expected:
             assert all(loc.start <= loc.end for loc in exp.locations), case.name

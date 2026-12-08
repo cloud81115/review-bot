@@ -9,9 +9,10 @@ and the findings are compared with the expected ones in eval/cases.yaml.
 
 Matching: a finding hits an expected finding if it is in the same file, its line is in
 the expected range, and its type is the same. Each finding can hit at most one expected
-finding. Unmatched `bug` findings count as false positives (they become inline comments
-on the PR); unmatched questions are reported separately; nits are hidden by default on
-GitHub, so they are ignored.
+finding. Findings that match a case's `acceptable` list (real issues the case does not
+test) are neither hits nor false positives. Other unmatched `bug` findings count as false
+positives (they become inline comments on the PR); unmatched questions are reported
+separately; nits are hidden by default on GitHub, so they are ignored.
 """
 
 import argparse
@@ -72,9 +73,11 @@ class Case:
     name: str
     branch: str
     kind: CaseKind
+    group: str  # "basic" or "hard", reported separately
     title: str
     description: str
     expected: tuple[Expected, ...]
+    acceptable: tuple[Expected, ...] = ()
 
 
 @dataclass
@@ -85,6 +88,7 @@ class Score:
     rule_id_expected: int = 0  # hits whose expected finding has a rule_id
     false_positives: int = 0  # unmatched bugs
     extra_questions: int = 0  # unmatched questions
+    accepted: int = 0  # matched the acceptable list
     matched: list[int | None] = field(default_factory=list)  # per expected: finding index
 
 
@@ -93,33 +97,38 @@ def load_cases(path: Path = CASES_PATH) -> list[Case]:
     return [_parse_case(name, raw) for name, raw in data["cases"].items()]
 
 
+def _parse_expected(item: dict[str, Any]) -> Expected:
+    locations = [item] + list(item.get("also_at") or [])
+    return Expected(
+        type=item["type"],
+        rule_id=item.get("rule_id"),
+        locations=tuple(
+            Location(loc["file"], loc["lines"][0], loc["lines"][1]) for loc in locations
+        ),
+    )
+
+
 def _parse_case(name: str, raw: dict[str, Any]) -> Case:
-    expected = []
-    for item in raw.get("expected") or []:
-        locations = [item] + list(item.get("also_at") or [])
-        expected.append(
-            Expected(
-                type=item["type"],
-                rule_id=item.get("rule_id"),
-                locations=tuple(
-                    Location(loc["file"], loc["lines"][0], loc["lines"][1]) for loc in locations
-                ),
-            )
-        )
     case = Case(
         name=name,
         branch=raw["branch"],
         kind=raw["kind"],
+        group=raw.get("group", "basic"),
         title=raw["title"],
         description=raw.get("description", "").strip(),
-        expected=tuple(expected),
+        expected=tuple(_parse_expected(item) for item in raw.get("expected") or []),
+        acceptable=tuple(_parse_expected(item) for item in raw.get("acceptable") or []),
     )
     if case.kind == "clean" and case.expected:
         raise ValueError(f"{name}: a clean case cannot expect findings")
     return case
 
 
-def score(expected: Sequence[Expected], findings: Sequence[Finding]) -> Score:
+def score(
+    expected: Sequence[Expected],
+    findings: Sequence[Finding],
+    acceptable: Sequence[Expected] = (),
+) -> Score:
     result = Score()
     used: set[int] = set()
     for exp in expected:
@@ -140,7 +149,9 @@ def score(expected: Sequence[Expected], findings: Sequence[Finding]) -> Score:
     for i, finding in enumerate(findings):
         if i in used:
             continue
-        if finding.type == "bug":
+        if any(acc.matches(finding) for acc in acceptable):
+            result.accepted += 1
+        elif finding.type == "bug":
             result.false_positives += 1
         elif finding.type == "question":
             result.extra_questions += 1
@@ -172,7 +183,9 @@ def export_branch(repo: Path, branch: str, dest: Path) -> None:
 def run_case(
     case: Case, run: int, repo: Path, base: str, rules: str | None, config: Config, client: Any
 ) -> dict[str, Any]:
-    record: dict[str, Any] = {"case": case.name, "kind": case.kind, "run": run}
+    record: dict[str, Any] = {
+        "case": case.name, "kind": case.kind, "group": case.group, "run": run
+    }
     started = time.monotonic()
     try:
         diff = branch_diff(repo, base, case.branch)
@@ -188,7 +201,7 @@ def run_case(
             duration_seconds=round(time.monotonic() - started, 1),
             findings=[],
         )
-        record.update(_score_fields(score(case.expected, [])))
+        record.update(_score_fields(score(case.expected, [], case.acceptable)))
         return record
 
     record.update(
@@ -199,9 +212,10 @@ def run_case(
         cost_usd=result.estimated_cost_usd,
         duration_seconds=round(result.duration_seconds, 1),
         summary=result.summary,
+        tool_calls=result.tool_calls,
         findings=[f.model_dump() for f in result.findings],
     )
-    record.update(_score_fields(score(case.expected, result.findings)))
+    record.update(_score_fields(score(case.expected, result.findings, case.acceptable)))
     return record
 
 
@@ -216,7 +230,9 @@ def rescore(report: dict[str, Any], cases: Sequence[Case]) -> dict[str, Any]:
     for record in report["results"]:
         findings = [Finding.model_validate(f) for f in record["findings"]]
         updated = dict(record)
-        updated.update(_score_fields(score(by_name[record["case"]].expected, findings)))
+        case = by_name[record["case"]]
+        updated["group"] = case.group
+        updated.update(_score_fields(score(case.expected, findings, case.acceptable)))
         records.append(updated)
     return {**report, "totals": summarize(records), "results": records}
 
@@ -225,6 +241,16 @@ def rescore(report: dict[str, Any], cases: Sequence[Case]) -> dict[str, Any]:
 
 
 def summarize(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    totals = _metrics(records)
+    groups = sorted({r.get("group", "basic") for r in records})
+    if len(groups) > 1:
+        totals["by_group"] = {
+            g: _metrics([r for r in records if r.get("group", "basic") == g]) for g in groups
+        }
+    return totals
+
+
+def _metrics(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
     with_expected = [r for r in records if r["kind"] != "clean"]
     clean = [r for r in records if r["kind"] == "clean"]
     finished = [r for r in records if r["error"] is None]
@@ -232,6 +258,8 @@ def summarize(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
     hits = sum(r["hits"] for r in with_expected)
     rule_expected = sum(r["rule_id_expected"] for r in records)
     costs = [r["cost_usd"] for r in finished if r.get("cost_usd") is not None]
+    # Results saved before tool counting existed have no "tool_calls".
+    counted = [r for r in finished if "tool_calls" in r]
     return {
         "runs": len(records),
         "errors": len(records) - len(finished),
@@ -240,9 +268,13 @@ def summarize(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "recall": _ratio(hits, expected),
         "rule_id_accuracy": _ratio(sum(r["rule_id_correct"] for r in records), rule_expected),
         "false_positives": sum(r["false_positives"] for r in records),
+        "accepted": sum(r.get("accepted", 0) for r in records),
         "clean_false_positives": sum(r["false_positives"] for r in clean),
         "clean_questions": sum(r["extra_questions"] for r in clean),
         "clean_runs": len(clean),
+        "runs_with_tests": _ratio(
+            sum(r["tool_calls"].get("run_tests", 0) > 0 for r in counted), len(counted)
+        ),
         "avg_cost_usd": round(sum(costs) / len(costs), 5) if costs else None,
         "total_cost_usd": round(sum(costs), 4) if costs else None,
         "avg_duration_seconds": _avg(r["duration_seconds"] for r in finished),
@@ -261,35 +293,48 @@ def _avg(values: Any) -> float | None:
 
 def format_table(records: Sequence[dict[str, Any]], totals: dict[str, Any]) -> str:
     header = (
-        f"{'case':<26} {'kind':<9} {'run':>3} {'hit':>3} {'miss':>4} {'FP':>3} {'Q+':>3} "
-        f"{'rule':>4} {'steps':>5} {'in/out tokens':>15} {'cost $':>8} {'time s':>6}"
+        f"{'case':<26} {'group':<5} {'run':>3} {'hit':>3} {'miss':>4} {'FP':>3} {'Q+':>3} "
+        f"{'ok':>2} {'rule':>4} {'steps':>5} {'tests':>5} {'in/out tokens':>15} "
+        f"{'cost $':>8} {'time s':>6}"
     )
     lines = [header, "-" * len(header)]
     for r in records:
+        group = r.get("group", "basic")
         if r["error"]:
-            lines.append(f"{r['case']:<26} {r['kind']:<9} {r['run']:>3}  ERROR {r['error']}")
+            lines.append(f"{r['case']:<26} {group:<5} {r['run']:>3}  ERROR {r['error']}")
             continue
         rule = f"{r['rule_id_correct']}/{r['rule_id_expected']}" if r["rule_id_expected"] else "-"
         cost = f"{r['cost_usd']:.4f}" if r["cost_usd"] is not None else "?"
+        tests = r["tool_calls"].get("run_tests", 0) if "tool_calls" in r else "?"
         tokens = f"{r['input_tokens']}/{r['output_tokens']}"
         lines.append(
-            f"{r['case']:<26} {r['kind']:<9} {r['run']:>3} {r['hits']:>3} {r['misses']:>4} "
-            f"{r['false_positives']:>3} {r['extra_questions']:>3} {rule:>4} {r['steps']:>5} "
-            f"{tokens:>15} {cost:>8} {r['duration_seconds']:>6}"
+            f"{r['case']:<26} {group:<5} {r['run']:>3} {r['hits']:>3} {r['misses']:>4} "
+            f"{r['false_positives']:>3} {r['extra_questions']:>3} {r.get('accepted', 0):>2} "
+            f"{rule:>4} {r['steps']:>5} {tests:>5} {tokens:>15} {cost:>8} "
+            f"{r['duration_seconds']:>6}"
         )
-    t = totals
-    lines += [
-        "",
+    lines += ["", "FP = unmatched bugs, Q+ = unmatched questions, ok = acceptable, "
+              "tests = run_tests calls", ""]
+    lines += _format_totals("all cases", totals)
+    for group, metrics in totals.get("by_group", {}).items():
+        lines += ["", *_format_totals(f"{group} cases", metrics)]
+    return "\n".join(lines)
+
+
+def _format_totals(title: str, t: dict[str, Any]) -> list[str]:
+    return [
+        f"== {title} ({t['runs']} runs)",
         f"recall:                 {t['hits']}/{t['expected_findings']} = {t['recall']}",
         f"rule_id accuracy:       {t['rule_id_accuracy']} (of hits that expect a rule)",
         f"false positives (bugs): {t['false_positives']} total, "
-        f"{t['clean_false_positives']} on {t['clean_runs']} clean runs",
+        f"{t['clean_false_positives']} on {t['clean_runs']} clean runs "
+        f"({t['accepted']} acceptable not counted)",
         f"questions on clean PRs: {t['clean_questions']}",
+        f"runs that ran tests:    {t['runs_with_tests']}",
         f"avg cost:               ${t['avg_cost_usd']} (total ${t['total_cost_usd']})",
         f"avg duration:           {t['avg_duration_seconds']} s, avg steps {t['avg_steps']}",
         f"errors:                 {t['errors']} of {t['runs']} runs",
     ]
-    return "\n".join(lines)
 
 
 def _sha(repo: Path, ref: str) -> str:

@@ -40,3 +40,4 @@ class ReviewResult(ReviewOutput):
     output_tokens: int
     estimated_cost_usd: float | None = None  # None when the model has no known price
     duration_seconds: float = 0.0
+    tool_calls: dict[str, int] = Field(default_factory=dict)  # tool name -> times called

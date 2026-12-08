@@ -95,6 +95,23 @@ def test_parallel_tool_calls_return_in_one_message(ctx: ToolContext) -> None:
     assert results[1]["is_error"] is True  # sandbox violation reported, loop continues
 
 
+def test_counts_tool_calls_by_name(ctx: ToolContext) -> None:
+    client = FakeClient(
+        [
+            tool_response(
+                ("tu_1", "read_file", {"path": "app/orders.py"}),
+                ("tu_2", "list_dir", {}),
+            ),
+            tool_response(("tu_3", "read_file", {"path": "missing.py"})),
+            text_response(FINAL_JSON),
+        ]
+    )
+
+    result = _run(client, ctx)
+
+    assert result.tool_calls == {"read_file": 2, "list_dir": 1}  # failed calls count too
+
+
 def test_tokens_accumulate_across_steps(ctx: ToolContext) -> None:
     client = FakeClient(
         [

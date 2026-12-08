@@ -10,6 +10,7 @@ import json
 import logging
 import re
 import time
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
@@ -78,6 +79,7 @@ def run_agent(
         {"role": "user", "content": [{"type": "text", "text": user_message}]}
     ]
     usage = TokenUsage()
+    tool_calls: Counter[str] = Counter()
     step = 0
     started = time.monotonic()
 
@@ -94,7 +96,7 @@ def run_agent(
             break
         if final_step:  # tools were disabled; should not happen, but never loop forever
             raise AgentError("model requested tools after the step limit")
-        messages.append({"role": "user", "content": _run_tools(ctx, response.content)})
+        messages.append({"role": "user", "content": _run_tools(ctx, response.content, tool_calls)})
 
     try:
         output = parse_review_output(_text_of(response))
@@ -116,7 +118,7 @@ def run_agent(
     duration = time.monotonic() - started
     log.info(
         "run finished steps=%d duration_s=%.1f input_tokens=%d (uncached=%d cache_write=%d "
-        "cache_read=%d) output_tokens=%d est_cost_usd=%s findings=%d",
+        "cache_read=%d) output_tokens=%d est_cost_usd=%s findings=%d tool_calls=%s",
         step,
         duration,
         usage.total_input_tokens,
@@ -126,6 +128,7 @@ def run_agent(
         usage.output_tokens,
         f"{cost:.4f}" if cost is not None else "unknown",
         len(output.findings),
+        dict(tool_calls),
     )
     return ReviewResult(
         **output.model_dump(),
@@ -134,6 +137,7 @@ def run_agent(
         output_tokens=usage.output_tokens,
         estimated_cost_usd=cost,
         duration_seconds=round(duration, 1),
+        tool_calls=dict(tool_calls),
     )
 
 
@@ -186,12 +190,15 @@ def _call_model(
     return response
 
 
-def _run_tools(ctx: ToolContext, content: list[Any]) -> list[dict[str, Any]]:
+def _run_tools(
+    ctx: ToolContext, content: list[Any], tool_calls: Counter[str]
+) -> list[dict[str, Any]]:
     """Execute every tool call of one turn; all results go back in a single message."""
     results = []
     for block in content:
         if block.type != "tool_use":
             continue
+        tool_calls[block.name] += 1
         started = time.monotonic()
         result = execute_tool(ctx, block.name, block.input)
         elapsed_ms = (time.monotonic() - started) * 1000
