@@ -44,3 +44,30 @@ cp .env.example .env   # then fill in ANTHROPIC_API_KEY
 uv run --env-file .env python -m reviewbot.local --repo ../demo-service --diff changes.diff
 uv run pytest
 ```
+
+## Evaluate
+
+`eval/` measures the bot against 18 pull requests in
+[demo-service](https://github.com/cloud81115/demo-service): 12 with a planted defect (at
+least one per team rule, plus SQL injection, an off-by-one, a swallowed exception and a
+wrong refund calculation), 1 with a planted defect and a prompt injection, and 5 clean
+changes that should get no findings.
+
+```bash
+# create the eval/* branches in ../demo-service (rebuilt from main each time)
+uv run python -m eval.make_branches --repo ../demo-service
+
+# review every case 3 times without GitHub, score it, save eval/results/<timestamp>.json
+REVIEWBOT_TEST_COMMAND="uv run --frozen pytest" \
+  uv run --env-file .env python -m eval.run_eval --repo ../demo-service \
+  --model claude-haiku-5-5 --runs 3
+
+# score a saved result again after editing eval/cases.yaml (no API calls)
+uv run python -m eval.run_eval --rescore eval/results/<timestamp>.json
+```
+
+A finding hits an expected one when the file and type match and the line is inside the
+expected range. Unmatched `bug` findings are false positives; unmatched questions are
+counted separately. The report shows hits, misses, false positives, steps, tokens, cost
+and time per run, then recall, rule_id accuracy, false positives on clean PRs, and the
+average cost and duration.
