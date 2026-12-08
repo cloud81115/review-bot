@@ -33,6 +33,8 @@ code with new-file line numbers.
 support your findings.
 - Report a defect only when you can point at the code that causes it. Put your reasoning \
 or the specific code path in `evidence`.
+- Before claiming how a function, setting or library behaves, read its definition or \
+configuration in the repository. Do not rely on defaults you assume.
 
 ## Classifying findings
 - `bug`: a clear defect you can demonstrate from the code: wrong results, crashes, data \
@@ -89,16 +91,24 @@ prose and no Markdown code fences:
 
 _RUN_TESTS_SECTION = """
 ## Proving bugs with tests
-- When you suspect a bug, try to prove it with `run_tests` before reporting it: run the \
-existing tests that cover the code, or pass `test_code` with a small test that fails \
-because of the bug (for example, count SQL statements to show an N+1 query, or call the \
-code with the input that breaks it). Reuse the fixtures in the tests' conftest.py.
+You can call `run_tests` at most {max_test_runs} times in this review; the limit is \
+enforced.
+- Before reporting a `high` or `medium` bug, prove it with a test if a short test using \
+the existing fixtures can reproduce it. Reading the code is not proof: code that looks \
+clearly wrong is still worth a test, because the test also shows the author the failure. \
+If you have more such bugs than test runs, prove the most severe ones first.
+- Skip the test only when reproducing the bug needs setup a short test cannot provide: \
+concurrent requests, large data volumes, or database state that is hard to create. Then \
+report it with your reasoning as evidence and say that it was not verified by a test.
+- Prefer existing tests that cover the code. Otherwise pass `test_code` with a small test \
+that fails because of the bug, for example by calling the code with the input that breaks \
+it. Reuse the fixtures in the tests' conftest.py.
 - A test that fails because of the bug is the strongest evidence. Put the target, the \
 exit code and the key lines of output in `evidence`. Check that it fails for the reason \
 you claim, not because of a mistake in your test.
-- If you cannot prove it, still report the bug when the code clearly shows it, and say \
-in `evidence` that it was not verified by a test.
-- Tests are slow: run targeted tests, and do not rerun the whole suite.
+- If a test you expected to fail passes, your suspicion was probably wrong: reconsider it \
+before reporting anything.
+- Tests are slow: run targeted tests, and never the whole suite.
 """
 
 # Rule ids are the level-2 headings of rules.md, e.g. "## N_PLUS_ONE".
@@ -109,11 +119,13 @@ def rule_ids(rules: str | None) -> list[str]:
     return _RULE_HEADING.findall(rules) if rules else []
 
 
-def build_system_prompt(rules: str | None = None, can_run_tests: bool = False) -> str:
+def build_system_prompt(
+    rules: str | None = None, can_run_tests: bool = False, max_test_runs: int = 3
+) -> str:
     schema = json.dumps(ReviewOutput.model_json_schema(), separators=(",", ":"))
     prompt = _SYSTEM_PROMPT.format(schema=schema)
     if can_run_tests:
-        prompt += _RUN_TESTS_SECTION
+        prompt += _RUN_TESTS_SECTION.format(max_test_runs=max_test_runs)
     if rules:
         ids = ", ".join(rule_ids(rules)) or "(none)"
         prompt += (

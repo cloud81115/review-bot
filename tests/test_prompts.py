@@ -61,3 +61,9 @@ def test_rule_ids_are_level_two_headings() -> None:
 def test_run_tests_section_only_when_enabled() -> None:
     assert "Proving bugs with tests" not in build_system_prompt()
     assert "Proving bugs with tests" in build_system_prompt(can_run_tests=True)
+
+
+def test_run_tests_section_states_the_budget() -> None:
+    prompt = build_system_prompt(can_run_tests=True, max_test_runs=2)
+
+    assert "at most 2 times" in prompt

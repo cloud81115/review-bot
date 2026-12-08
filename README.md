@@ -28,6 +28,8 @@ jobs:
         with:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           # model: claude-sonnet-5-5   max-steps: "15"   show-nits: "false"
+          # test-command: "uv run --frozen pytest"   max-test-runs: "3"
+          #   (runs the PR's code; also set persist-credentials: false on checkout)
 ```
 
 The bot posts one review per run (event `COMMENT`; it never approves or requests changes).

@@ -47,7 +47,11 @@ def run_review(
     config = config or load_config()
     client = client or anthropic.Anthropic(api_key=config.anthropic_api_key)
     ctx = ToolContext.create(repo_root, config)
-    system_prompt = build_system_prompt(rules, can_run_tests=config.test_command is not None)
+    system_prompt = build_system_prompt(
+        rules,
+        can_run_tests=config.test_command is not None,
+        max_test_runs=config.max_test_runs,
+    )
     user_message = build_user_message(title, description, diff)
     result = run_agent(client, config, ctx, system_prompt, user_message)
     _drop_unknown_rule_ids(result, set(rule_ids(rules)))

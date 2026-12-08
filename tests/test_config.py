@@ -19,12 +19,14 @@ def test_reads_env() -> None:
             "REVIEWBOT_MAX_STEPS": "5",
             "REVIEWBOT_MAX_OUTPUT_TOKENS": "2000",
             "REVIEWBOT_TOOL_TIMEOUT_SECONDS": "2.5",
+            "REVIEWBOT_MAX_TEST_RUNS": "1",
         }
     )
 
     assert config.anthropic_api_key == "sk-test"
     assert config.model == "claude-haiku-5-5"
     assert config.max_steps == 5
+    assert config.max_test_runs == 1
     assert config.max_output_tokens == 2000
     assert config.tool_timeout_seconds == 2.5
 

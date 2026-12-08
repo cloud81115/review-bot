@@ -18,7 +18,7 @@ from pydantic import ValidationError
 
 from reviewbot.config import PRICES, Config
 from reviewbot.schema import ReviewOutput, ReviewResult
-from reviewbot.tools import ToolContext, execute_tool, tool_definitions
+from reviewbot.tools import ToolContext, ToolResult, execute_tool, tool_definitions
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +29,11 @@ FINAL_STEP_NOTICE = (
 RETRY_NOTICE = (
     "Your reply was not valid JSON for the required schema. Validation error:\n{error}\n\n"
     "Reply again with only the corrected JSON object, no prose and no code fences."
+)
+TEST_BUDGET_NOTICE = (
+    "run_tests was not run: the limit of {limit} test runs for this review is used up. "
+    "Report any remaining suspicions with your reasoning as evidence, and say they were "
+    "not verified by a test."
 )
 _ACCEPTED_STOP_REASONS = {"end_turn", "tool_use", "stop_sequence"}
 _CODE_FENCE = re.compile(r"^```(?:json)?\s*\n(.*)\n```$", re.DOTALL)
@@ -200,7 +205,10 @@ def _run_tools(
             continue
         tool_calls[block.name] += 1
         started = time.monotonic()
-        result = execute_tool(ctx, block.name, block.input)
+        if block.name == "run_tests" and tool_calls["run_tests"] > ctx.config.max_test_runs:
+            result = ToolResult(TEST_BUDGET_NOTICE.format(limit=ctx.config.max_test_runs), True)
+        else:
+            result = execute_tool(ctx, block.name, block.input)
         elapsed_ms = (time.monotonic() - started) * 1000
         log.info(
             "tool=%s args=%s duration_ms=%.0f is_error=%s output_chars=%d",

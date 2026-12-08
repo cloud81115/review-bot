@@ -36,6 +36,10 @@ inputs:
     description: Seconds before a test run is killed.
     required: false
     default: "120"
+  max-test-runs:
+    description: Maximum run_tests calls per review.
+    required: false
+    default: "3"
 
 runs:
   using: composite
@@ -62,4 +66,5 @@ runs:
         REVIEWBOT_REPO_PATH: ${{ inputs.repo-path }}
         REVIEWBOT_TEST_COMMAND: ${{ inputs.test-command }}
         REVIEWBOT_TEST_TIMEOUT_SECONDS: ${{ inputs.test-timeout }}
+        REVIEWBOT_MAX_TEST_RUNS: ${{ inputs.max-test-runs }}
       run: uv run --directory "$GITHUB_ACTION_PATH" --frozen --no-dev python -m reviewbot.main

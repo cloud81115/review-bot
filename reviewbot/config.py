@@ -43,6 +43,7 @@ class Config:
     # Example: "uv run --frozen pytest" or "python -m pytest".
     test_command: str | None = None
     test_timeout_seconds: float = 120.0
+    max_test_runs: int = 3  # run_tests calls per review; tests are the slowest tool
 
     # Output caps that keep tool results from flooding the context window.
     read_file_max_lines: int = 300
@@ -101,4 +102,5 @@ def load_config(env: Mapping[str, str] = os.environ) -> Config:
         show_nits=_bool(env, "REVIEWBOT_SHOW_NITS", False),
         test_command=(env.get("REVIEWBOT_TEST_COMMAND") or "").strip() or None,
         test_timeout_seconds=_positive_float(env, "REVIEWBOT_TEST_TIMEOUT_SECONDS", 120.0),
+        max_test_runs=_positive_int(env, "REVIEWBOT_MAX_TEST_RUNS", 3),
     )

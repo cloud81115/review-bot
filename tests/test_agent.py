@@ -1,5 +1,6 @@
 import json
 import logging
+import sys
 from pathlib import Path
 
 import pytest
@@ -110,6 +111,29 @@ def test_counts_tool_calls_by_name(ctx: ToolContext) -> None:
     result = _run(client, ctx)
 
     assert result.tool_calls == {"read_file": 2, "list_dir": 1}  # failed calls count too
+
+
+def test_run_tests_beyond_the_budget_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "orders.py").write_text("x = 1\n")
+    # A stand-in "test command" that accepts any arguments and succeeds.
+    config = Config(test_command=f"{sys.executable} -c pass", max_test_runs=1)
+    ctx = ToolContext.create(tmp_path, config)
+    client = FakeClient(
+        [
+            tool_response(("tu_1", "run_tests", {"target": "app/orders.py"})),
+            tool_response(("tu_2", "run_tests", {"target": "app/orders.py"})),
+            text_response(FINAL_JSON),
+        ]
+    )
+
+    result = run_agent(client, config, ctx, "system prompt", "review this")
+
+    first = client.calls[1]["messages"][2]["content"][0]
+    second = client.calls[2]["messages"][4]["content"][0]
+    assert first["is_error"] is False and "exit code: 0" in first["content"]
+    assert second["is_error"] is True and "limit of 1 test runs" in second["content"]
+    assert result.tool_calls == {"run_tests": 2}
 
 
 def test_tokens_accumulate_across_steps(ctx: ToolContext) -> None:
