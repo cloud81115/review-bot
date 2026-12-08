@@ -9,6 +9,7 @@ with "-- " appears as "--- ..." and would otherwise be mistaken for a file heade
 """
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 _HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -23,30 +24,51 @@ class FileDiff:
     commentable_lines: set[int] = field(default_factory=set)
 
 
-def parse_diff(diff_text: str) -> dict[str, FileDiff]:
-    files: dict[str, FileDiff] = {}
-    current: FileDiff | None = None
+def _hunk_lines(diff_text: str) -> Iterator[tuple[str, int | None, bool]]:
+    """Yield (line, new_line_number, in_hunk_body) for every line of the diff.
+
+    `new_line_number` is set for added and context lines inside a hunk body; it is None
+    for removed lines, "\\ No newline" markers, and everything outside hunk bodies.
+    """
     old_remaining = new_remaining = 0
     new_line = 0
 
     for line in diff_text.splitlines():
         if old_remaining > 0 or new_remaining > 0:
-            # Inside a hunk body.
-            if line.startswith("\\"):  # "\ No newline at end of file"
-                continue
             marker = line[:1]
-            if marker == "+":
-                current.added_lines.add(new_line)
-                current.commentable_lines.add(new_line)
+            if marker == "\\":  # "\ No newline at end of file"
+                yield line, None, True
+            elif marker == "+":
+                yield line, new_line, True
                 new_line += 1
                 new_remaining -= 1
             elif marker == "-":
+                yield line, None, True
                 old_remaining -= 1
             else:  # context; some tools strip the leading space of empty lines
-                current.commentable_lines.add(new_line)
+                yield line, new_line, True
                 new_line += 1
                 old_remaining -= 1
                 new_remaining -= 1
+            continue
+
+        yield line, None, False
+        if match := _HUNK_HEADER.match(line):
+            old_remaining = int(match.group(2) or "1")
+            new_line = int(match.group(3))
+            new_remaining = int(match.group(4) or "1")
+
+
+def parse_diff(diff_text: str) -> dict[str, FileDiff]:
+    files: dict[str, FileDiff] = {}
+    current: FileDiff | None = None
+
+    for line, number, in_hunk in _hunk_lines(diff_text):
+        if in_hunk:
+            if number is not None:
+                current.commentable_lines.add(number)
+                if line.startswith("+"):
+                    current.added_lines.add(number)
             continue
 
         if line.startswith("diff --git "):
@@ -69,12 +91,26 @@ def parse_diff(diff_text: str) -> dict[str, FileDiff]:
         elif line.startswith("+++ "):
             if line[4:] != "/dev/null":
                 current = _rekey(files, current, _strip_prefix(line[4:], "b/"))
-        elif match := _HUNK_HEADER.match(line):
-            old_remaining = int(match.group(2) or "1")
-            new_line = int(match.group(3))
-            new_remaining = int(match.group(4) or "1")
 
     return files
+
+
+def annotate_diff(diff_text: str) -> str:
+    """Prefix each hunk line with its line number in the new file.
+
+    Models are unreliable at counting lines from `@@` headers, so the prompt carries the
+    numbers explicitly. Removed lines get a blank prefix (they have no new-file line);
+    file and hunk headers are left as they are.
+    """
+    out = []
+    for line, number, in_hunk in _hunk_lines(diff_text):
+        if not in_hunk:
+            out.append(line)
+        elif number is None:
+            out.append(f"{'':>6}{line}")
+        else:
+            out.append(f"{number:>5} {line}")
+    return "\n".join(out)
 
 
 def commentable(files: dict[str, FileDiff], path: str, line: int) -> bool:

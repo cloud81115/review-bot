@@ -1,4 +1,4 @@
-from reviewbot.diff_utils import commentable, parse_diff
+from reviewbot.diff_utils import annotate_diff, commentable, parse_diff
 
 MODIFIED_TWO_HUNKS = """\
 diff --git a/app/orders.py b/app/orders.py
@@ -168,3 +168,35 @@ index 1..2 100644
 
 def test_empty_diff() -> None:
     assert parse_diff("") == {}
+
+
+def test_annotate_diff_numbers_new_file_lines() -> None:
+    annotated = annotate_diff(MODIFIED_TWO_HUNKS).splitlines()
+
+    assert annotated[:5] == [
+        "diff --git a/app/orders.py b/app/orders.py",
+        "index 1111111..2222222 100644",
+        "--- a/app/orders.py",
+        "+++ b/app/orders.py",
+        "@@ -1,4 +1,5 @@",
+    ]
+    assert annotated[5:7] == ["    1  import os", "    2 +import sys"]
+    # second hunk: removed lines have a blank prefix and do not advance the count
+    assert annotated[10:15] == [
+        "@@ -20,5 +21,4 @@ def b():",
+        "   21      x = 1",
+        "      -    y = 2",
+        "      -    z = 3",
+        "   22 +    y = 3",
+    ]
+
+
+def test_annotate_diff_matches_commentable_lines() -> None:
+    files = parse_diff(MODIFIED_TWO_HUNKS)
+    numbered = {
+        int(line[:5])
+        for line in annotate_diff(MODIFIED_TWO_HUNKS).splitlines()
+        if line[:5].strip().isdigit()
+    }
+
+    assert numbered == files["app/orders.py"].commentable_lines
