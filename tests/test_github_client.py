@@ -23,14 +23,14 @@ def test_get_pull_request() -> None:
                 "title": "Add summary",
                 "body": None,
                 "head": {"sha": "abc"},
-                "base": {"sha": "def"},
+                "base": {"sha": "def", "ref": "main"},
             },
         )
 
     pr = _client(handler).get_pull_request(7)
 
-    assert (pr.number, pr.title, pr.body, pr.head_sha, pr.base_sha) == (
-        7, "Add summary", "", "abc", "def"
+    assert (pr.number, pr.title, pr.body, pr.head_sha, pr.base_sha, pr.base_ref) == (
+        7, "Add summary", "", "abc", "def", "main"
     )
 
 

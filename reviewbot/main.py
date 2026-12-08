@@ -26,7 +26,8 @@ from reviewbot.prompts import RULES_PATH, build_system_prompt, build_user_messag
 from reviewbot.schema import ReviewResult
 from reviewbot.tools import ToolContext
 
-log = logging.getLogger(__name__)
+# Named explicitly: run with `python -m`, __name__ would be "__main__".
+log = logging.getLogger("reviewbot.main")
 
 
 def run_review(
@@ -81,8 +82,10 @@ def run_github(
     diff = github.get_pull_request_diff(number)
     log.info("reviewing %s#%d at %s (%d diff chars)", repository, number, pr.head_sha, len(diff))
     _warn_if_checkout_differs(repo_root, pr.head_sha)
-    rules = github.get_file(RULES_PATH.as_posix(), ref=pr.base_sha)
-    log.info("team rules from base %s: %s", pr.base_sha[:7], "found" if rules else "none")
+    # The current tip of the base branch: maintainer-controlled, never the PR's own copy,
+    # and rule updates apply to PRs that are already open.
+    rules = github.get_file(RULES_PATH.as_posix(), ref=pr.base_ref)
+    log.info("team rules from %s: %s", pr.base_ref, "found" if rules else "none")
 
     result = run_review(
         repo_root, diff, pr.title, pr.body, rules=rules, config=config, client=client

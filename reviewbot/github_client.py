@@ -21,6 +21,7 @@ class PullRequest:
     body: str
     head_sha: str
     base_sha: str
+    base_ref: str  # branch name, e.g. "main"
 
 
 class GitHubClient:
@@ -41,6 +42,7 @@ class GitHubClient:
             body=data.get("body") or "",
             head_sha=data["head"]["sha"],
             base_sha=data["base"]["sha"],
+            base_ref=data["base"]["ref"],
         )
 
     def get_file(self, path: str, ref: str) -> str | None:

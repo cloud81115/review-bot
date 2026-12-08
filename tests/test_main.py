@@ -57,11 +57,11 @@ class FakeGitHub:
                     "title": "Add loop",
                     "body": "desc",
                     "head": {"sha": "headsha"},
-                    "base": {"sha": "basesha"},
+                    "base": {"sha": "basesha", "ref": "main"},
                 },
             )
         if request.url.path == "/repos/bo/demo/contents/.reviewbot/rules.md":
-            assert request.url.params["ref"] == "basesha"
+            assert request.url.params["ref"] == "main"
             return httpx.Response(200, text=BASE_RULES)
         if request.method == "POST" and request.url.path == "/repos/bo/demo/pulls/5/reviews":
             payload = json.loads(request.content)
