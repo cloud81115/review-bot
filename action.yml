@@ -25,6 +25,17 @@ inputs:
     description: Path of the checked-out repository to review (must be the PR head).
     required: false
     default: ${{ github.workspace }}
+  test-command:
+    description: >
+      Command that runs pytest in the repository, e.g. "uv run --frozen pytest".
+      Enables the run_tests tool, which executes the PR's code on the runner.
+      Leave empty to disable. When enabled, check out with persist-credentials: false.
+    required: false
+    default: ""
+  test-timeout:
+    description: Seconds before a test run is killed.
+    required: false
+    default: "120"
 
 runs:
   using: composite
@@ -49,4 +60,6 @@ runs:
         REVIEWBOT_MAX_STEPS: ${{ inputs.max-steps }}
         REVIEWBOT_SHOW_NITS: ${{ inputs.show-nits }}
         REVIEWBOT_REPO_PATH: ${{ inputs.repo-path }}
+        REVIEWBOT_TEST_COMMAND: ${{ inputs.test-command }}
+        REVIEWBOT_TEST_TIMEOUT_SECONDS: ${{ inputs.test-timeout }}
       run: uv run --directory "$GITHUB_ACTION_PATH" --frozen --no-dev python -m reviewbot.main

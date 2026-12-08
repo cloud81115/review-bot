@@ -39,12 +39,19 @@ class Config:
     tool_timeout_seconds: float = 10.0
     show_nits: bool = False
 
+    # run_tests executes the PR's code, so it is opt-in: None disables the tool.
+    # Example: "uv run --frozen pytest" or "python -m pytest".
+    test_command: str | None = None
+    test_timeout_seconds: float = 120.0
+
     # Output caps that keep tool results from flooding the context window.
     read_file_max_lines: int = 300
     read_file_max_chars: int = 30_000
     read_file_max_bytes: int = 1_000_000
     search_max_results: int = 50
     list_dir_max_entries: int = 200
+    test_output_max_chars: int = 10_000
+    test_code_max_chars: int = 20_000
 
 
 def _positive_int(env: Mapping[str, str], name: str, default: int) -> int:
@@ -92,4 +99,6 @@ def load_config(env: Mapping[str, str] = os.environ) -> Config:
         max_output_tokens=_positive_int(env, "REVIEWBOT_MAX_OUTPUT_TOKENS", 16_000),
         tool_timeout_seconds=_positive_float(env, "REVIEWBOT_TOOL_TIMEOUT_SECONDS", 10.0),
         show_nits=_bool(env, "REVIEWBOT_SHOW_NITS", False),
+        test_command=(env.get("REVIEWBOT_TEST_COMMAND") or "").strip() or None,
+        test_timeout_seconds=_positive_float(env, "REVIEWBOT_TEST_TIMEOUT_SECONDS", 120.0),
     )

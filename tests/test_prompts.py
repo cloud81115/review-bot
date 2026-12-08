@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from reviewbot.prompts import build_system_prompt, build_user_message, load_rules
+from reviewbot.prompts import build_system_prompt, build_user_message, load_rules, rule_ids
 
 
 def test_system_prompt_covers_required_instructions() -> None:
@@ -16,9 +16,12 @@ def test_system_prompt_covers_required_instructions() -> None:
 
 
 def test_system_prompt_includes_rules() -> None:
-    prompt = build_system_prompt("N_PLUS_ONE: no queries inside loops")
+    rules = "# Rules\n\n## N_PLUS_ONE\nNo queries in loops.\n\n## TX_BOUNDARY\nUse transactions.\n"
 
-    assert "<team_rules>\nN_PLUS_ONE: no queries inside loops\n</team_rules>" in prompt
+    prompt = build_system_prompt(rules)
+
+    assert "<team_rules>\n# Rules" in prompt
+    assert "Valid ids: N_PLUS_ONE, TX_BOUNDARY." in prompt
 
 
 def test_user_message_wraps_pr_content_as_data() -> None:
@@ -46,3 +49,15 @@ def test_load_rules(tmp_path: Path) -> None:
     (tmp_path / ".reviewbot" / "rules.md").write_text("rule")
 
     assert load_rules(tmp_path) == "rule"
+
+
+def test_rule_ids_are_level_two_headings() -> None:
+    rules = "# Title\n## N_PLUS_ONE\ntext\n### Example\n## MIGRATION_SAFETY (critical)\n"
+
+    assert rule_ids(rules) == ["N_PLUS_ONE", "MIGRATION_SAFETY"]
+    assert rule_ids(None) == []
+
+
+def test_run_tests_section_only_when_enabled() -> None:
+    assert "Proving bugs with tests" not in build_system_prompt()
+    assert "Proving bugs with tests" in build_system_prompt(can_run_tests=True)

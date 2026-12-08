@@ -17,7 +17,7 @@ from pydantic import ValidationError
 
 from reviewbot.config import PRICES, Config
 from reviewbot.schema import ReviewOutput, ReviewResult
-from reviewbot.tools import TOOL_DEFINITIONS, ToolContext, execute_tool
+from reviewbot.tools import ToolContext, execute_tool, tool_definitions
 
 log = logging.getLogger(__name__)
 
@@ -150,7 +150,7 @@ def _call_model(
         "model": config.model,
         "max_tokens": config.max_output_tokens,
         "system": system_prompt,
-        "tools": TOOL_DEFINITIONS,
+        "tools": tool_definitions(config),
         "messages": messages,
         # Each step resends the whole conversation; caching makes the repeat cheap.
         "cache_control": {"type": "ephemeral"},

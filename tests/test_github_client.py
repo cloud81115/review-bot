@@ -17,12 +17,21 @@ def test_get_pull_request() -> None:
         assert request.headers["Authorization"] == "Bearer ghs_token"
         assert request.headers["Accept"] == "application/vnd.github+json"
         return httpx.Response(
-            200, json={"number": 7, "title": "Add summary", "body": None, "head": {"sha": "abc"}}
+            200,
+            json={
+                "number": 7,
+                "title": "Add summary",
+                "body": None,
+                "head": {"sha": "abc"},
+                "base": {"sha": "def"},
+            },
         )
 
     pr = _client(handler).get_pull_request(7)
 
-    assert (pr.number, pr.title, pr.body, pr.head_sha) == (7, "Add summary", "", "abc")
+    assert (pr.number, pr.title, pr.body, pr.head_sha, pr.base_sha) == (
+        7, "Add summary", "", "abc", "def"
+    )
 
 
 def test_get_pull_request_diff_uses_diff_media_type() -> None:
@@ -68,3 +77,20 @@ def test_error_includes_status_and_message() -> None:
 
     assert exc_info.value.status_code == 422
     assert "Line could not be resolved" in str(exc_info.value)
+
+
+def test_get_file_at_ref() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/repos/bo/demo-service/contents/.reviewbot/rules.md"
+        assert request.url.params["ref"] == "basesha"
+        assert request.headers["Accept"] == "application/vnd.github.raw+json"
+        return httpx.Response(200, text="## N_PLUS_ONE\n")
+
+    assert _client(handler).get_file(".reviewbot/rules.md", ref="basesha") == "## N_PLUS_ONE\n"
+
+
+def test_get_file_missing_returns_none() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"message": "Not Found"})
+
+    assert _client(handler).get_file(".reviewbot/rules.md", ref="x") is None

@@ -10,6 +10,7 @@ from pathlib import Path
 from reviewbot.agent import AgentError
 from reviewbot.formatter import format_text
 from reviewbot.main import run_review, setup_logging
+from reviewbot.prompts import load_rules
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -23,7 +24,13 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging()
     diff = args.diff.read_text(encoding="utf-8")
     try:
-        result = run_review(args.repo, diff, title=args.title, description=args.description)
+        result = run_review(
+            args.repo,
+            diff,
+            title=args.title,
+            description=args.description,
+            rules=load_rules(args.repo),  # locally: whatever is checked out
+        )
     except AgentError as exc:
         print(f"review failed: {exc}", file=sys.stderr)
         return 1

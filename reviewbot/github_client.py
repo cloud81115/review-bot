@@ -20,6 +20,7 @@ class PullRequest:
     title: str
     body: str
     head_sha: str
+    base_sha: str
 
 
 class GitHubClient:
@@ -39,7 +40,23 @@ class GitHubClient:
             title=data["title"],
             body=data.get("body") or "",
             head_sha=data["head"]["sha"],
+            base_sha=data["base"]["sha"],
         )
+
+    def get_file(self, path: str, ref: str) -> str | None:
+        """Raw content of a file at a commit, or None if it does not exist there."""
+        try:
+            response = self._request(
+                "GET",
+                f"/repos/{self.repository}/contents/{path}",
+                accept="application/vnd.github.raw+json",
+                params={"ref": ref},
+            )
+        except GitHubError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+        return response.text
 
     def get_pull_request_diff(self, number: int) -> str:
         response = self._request(
@@ -64,12 +81,17 @@ class GitHubClient:
         return response.json().get("html_url", "")
 
     def _request(
-        self, method: str, path: str, accept: str | None = None, json: Any = None
+        self,
+        method: str,
+        path: str,
+        accept: str | None = None,
+        json: Any = None,
+        params: dict[str, str] | None = None,
     ) -> httpx.Response:
         headers = dict(self._headers)
         if accept:
             headers["Accept"] = accept
-        response = self._http.request(method, path, headers=headers, json=json)
+        response = self._http.request(method, path, headers=headers, json=json, params=params)
         if response.is_error:
             raise GitHubError(response.status_code, _error_message(response))
         return response

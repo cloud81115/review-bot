@@ -1,12 +1,19 @@
-"""Read-only tools the review agent can call, plus their Anthropic tool definitions.
+"""Tools the review agent can call, plus their Anthropic tool definitions.
 
-Every path is resolved and must stay inside the repo root. Outputs are capped so a
-single tool call cannot flood the model's context. Tool failures are returned to the
-model as error results (not raised), so it can correct itself and continue.
+read_file, search_code and list_dir are read-only. run_tests executes the repository's
+tests (and therefore the PR's code); it is offered only when a test command is
+configured. Every path is resolved and must stay inside the repo root. Outputs are
+capped so a single tool call cannot flood the model's context. Tool failures are
+returned to the model as error results (not raised), so it can correct itself.
 """
 
+import os
+import shlex
 import shutil
+import signal
 import subprocess
+import sys
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -170,6 +177,113 @@ def list_dir(ctx: ToolContext, path: str = ".") -> str:
     return "\n".join([header, *names]) if names else f"{header}\n(empty)"
 
 
+# --- run_tests ---------------------------------------------------------------------
+
+PROBE_PREFIX = "test_reviewbot_probe_"
+
+# Only these variables reach the test process. An allowlist, not a denylist, so secrets
+# we do not know about (ANTHROPIC_API_KEY, GITHUB_TOKEN, ACTIONS_* tokens) stay out.
+_TEST_ENV_ALLOWLIST = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "CI")
+
+_PYTEST_EXIT_CODES = {
+    0: "all tests passed",
+    1: "some tests failed",
+    2: "interrupted",
+    3: "internal error",
+    4: "usage error",
+    5: "no tests collected",
+}
+
+
+def run_tests(ctx: ToolContext, target: str, test_code: str | None = None) -> str:
+    cfg = ctx.config
+    if not cfg.test_command:
+        raise ToolError("run_tests is not enabled for this repository")
+    if target.startswith("-"):
+        raise ToolError("target must be a test path or node id, not a pytest option")
+    path = resolve_in_repo(ctx.repo_root, target.split("::", 1)[0])
+    if not path.exists():
+        raise ToolError(f"no such test path: {target}")
+
+    probe: Path | None = None
+    if test_code is not None:
+        if len(test_code) > cfg.test_code_max_chars:
+            raise ToolError(f"test_code is longer than {cfg.test_code_max_chars} characters")
+        if "::" in target:
+            raise ToolError("with test_code, target must be a test directory or file")
+        # Next to the target, so the directory's conftest.py fixtures apply.
+        directory = path if path.is_dir() else path.parent
+        probe = directory / f"{PROBE_PREFIX}{uuid.uuid4().hex[:8]}.py"
+        probe.write_text(test_code, encoding="utf-8")
+        target = probe.relative_to(ctx.repo_root).as_posix()
+
+    try:
+        return _run_pytest(ctx, target)
+    finally:
+        if probe is not None:
+            probe.unlink(missing_ok=True)
+
+
+def _run_pytest(ctx: ToolContext, target: str) -> str:
+    cfg = ctx.config
+    cmd = [
+        *shlex.split(cfg.test_command),
+        target,
+        "-q",
+        "--no-header",
+        "--color=no",
+        "-p",
+        "no:cacheprovider",  # do not write .pytest_cache into the checkout
+    ]
+    # A new session makes the test run its own process group, so a timeout can kill
+    # everything it started (`uv run` -> python -> pytest), not just the first process.
+    proc = subprocess.Popen(
+        cmd,
+        cwd=ctx.repo_root,
+        env=_test_env(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        output, _ = proc.communicate(timeout=cfg.test_timeout_seconds)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        output, _ = proc.communicate()
+        raise ToolError(
+            f"tests timed out after {cfg.test_timeout_seconds:.0f}s; partial output:\n"
+            + _truncate_middle(output, cfg.test_output_max_chars)
+        ) from None
+
+    meaning = _PYTEST_EXIT_CODES.get(proc.returncode, "unknown")
+    return (
+        f"$ {shlex.join(cmd)}\n"
+        f"exit code: {proc.returncode} ({meaning})\n\n"
+        + _truncate_middle(output, cfg.test_output_max_chars)
+    )
+
+
+def _test_env() -> dict[str, str]:
+    env = {name: os.environ[name] for name in _TEST_ENV_ALLOWLIST if name in os.environ}
+    # Drop the bot's own virtualenv from PATH so "python" means the target's Python.
+    if "PATH" in env and sys.prefix != sys.base_prefix:
+        own_bin = str(Path(sys.prefix) / "bin")
+        env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if p != own_bin)
+    return env
+
+
+def _truncate_middle(text: str, limit: int) -> str:
+    """Keep the start and, mostly, the end: pytest prints failures and the summary last."""
+    if len(text) <= limit:
+        return text
+    head = limit // 5
+    tail = limit - head
+    omitted = len(text) - head - tail
+    return f"{text[:head]}\n[... {omitted} characters omitted ...]\n{text[-tail:]}"
+
+
 # --- dispatch ----------------------------------------------------------------------
 
 
@@ -201,12 +315,15 @@ _HANDLERS: dict[str, Callable[[ToolContext, dict[str, Any]], str]] = {
         ctx, _str_arg(a, "pattern"), _str_arg(a, "path_glob", required=False)
     ),
     "list_dir": lambda ctx, a: list_dir(ctx, _str_arg(a, "path", required=False) or "."),
+    "run_tests": lambda ctx, a: run_tests(
+        ctx, _str_arg(a, "target"), _str_arg(a, "test_code", required=False)
+    ),
 }
 
 
 def execute_tool(ctx: ToolContext, name: str, args: dict[str, Any]) -> ToolResult:
     handler = _HANDLERS.get(name)
-    if handler is None:
+    if handler is None or (name == "run_tests" and not ctx.config.test_command):
         return ToolResult(f"Error: unknown tool {name!r}", is_error=True)
     if not isinstance(args, dict):
         return ToolResult("Error: tool input must be an object", is_error=True)
@@ -218,7 +335,7 @@ def execute_tool(ctx: ToolContext, name: str, args: dict[str, Any]) -> ToolResul
         return ToolResult(f"Error: {exc.strerror or exc}", is_error=True)
 
 
-TOOL_DEFINITIONS: list[dict[str, Any]] = [
+_READ_ONLY_TOOLS: list[dict[str, Any]] = [
     {
         "name": "read_file",
         "description": (
@@ -272,3 +389,37 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         },
     },
 ]
+
+_RUN_TESTS_TOOL: dict[str, Any] = {
+    "name": "run_tests",
+    "description": (
+        "Run the repository's tests with pytest and return the exit code and output. "
+        "Use it to prove a suspected bug. `target` is a test file, directory, or node "
+        "id (e.g. 'tests/test_orders.py::test_cancel'). To reproduce a bug no existing "
+        "test covers, pass `test_code`: a complete pytest module that is written next to "
+        "`target` (so that directory's conftest.py fixtures apply), run, then deleted. "
+        "Only pytest can be run; tests have a timeout and the output is truncated."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "target": {
+                "type": "string",
+                "description": "Test file, directory, or node id, relative to the repo root.",
+            },
+            "test_code": {
+                "type": "string",
+                "description": "Optional source of a new pytest module to run instead.",
+            },
+        },
+        "required": ["target"],
+        "additionalProperties": False,
+    },
+}
+
+
+def tool_definitions(config: Config) -> list[dict[str, Any]]:
+    """The tools offered to the model; run_tests only when a test command is configured."""
+    if config.test_command:
+        return [*_READ_ONLY_TOOLS, _RUN_TESTS_TOOL]
+    return list(_READ_ONLY_TOOLS)

@@ -27,6 +27,7 @@ jobs:
           # The PR head, not the merge commit, so line numbers match the PR diff.
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: ./
         if: env.HAS_KEY == 'true'

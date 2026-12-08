@@ -22,7 +22,7 @@ from reviewbot.config import Config, load_config
 from reviewbot.diff_utils import parse_diff
 from reviewbot.formatter import build_review
 from reviewbot.github_client import GitHubClient, GitHubError
-from reviewbot.prompts import build_system_prompt, build_user_message, load_rules
+from reviewbot.prompts import RULES_PATH, build_system_prompt, build_user_message, rule_ids
 from reviewbot.schema import ReviewResult
 from reviewbot.tools import ToolContext
 
@@ -34,15 +34,31 @@ def run_review(
     diff: str,
     title: str = "",
     description: str = "",
+    rules: str | None = None,
     config: Config | None = None,
     client: Any = None,
 ) -> ReviewResult:
+    """Review `diff` against the checkout at `repo_root`.
+
+    `rules` is the team rules text. The caller decides where it comes from: in GitHub
+    mode it is read from the base branch, so a PR cannot rewrite its own rules.
+    """
     config = config or load_config()
     client = client or anthropic.Anthropic(api_key=config.anthropic_api_key)
     ctx = ToolContext.create(repo_root, config)
-    system_prompt = build_system_prompt(load_rules(ctx.repo_root))
+    system_prompt = build_system_prompt(rules, can_run_tests=config.test_command is not None)
     user_message = build_user_message(title, description, diff)
-    return run_agent(client, config, ctx, system_prompt, user_message)
+    result = run_agent(client, config, ctx, system_prompt, user_message)
+    _drop_unknown_rule_ids(result, set(rule_ids(rules)))
+    return result
+
+
+def _drop_unknown_rule_ids(result: ReviewResult, valid_ids: set[str]) -> None:
+    for finding in result.findings:
+        if finding.rule_id is not None and finding.rule_id not in valid_ids:
+            log.warning("dropping unknown rule_id %r on %s:%d", finding.rule_id, finding.file,
+                        finding.line)
+            finding.rule_id = None
 
 
 def run_github(
@@ -65,8 +81,12 @@ def run_github(
     diff = github.get_pull_request_diff(number)
     log.info("reviewing %s#%d at %s (%d diff chars)", repository, number, pr.head_sha, len(diff))
     _warn_if_checkout_differs(repo_root, pr.head_sha)
+    rules = github.get_file(RULES_PATH.as_posix(), ref=pr.base_sha)
+    log.info("team rules from base %s: %s", pr.base_sha[:7], "found" if rules else "none")
 
-    result = run_review(repo_root, diff, pr.title, pr.body, config=config, client=client)
+    result = run_review(
+        repo_root, diff, pr.title, pr.body, rules=rules, config=config, client=client
+    )
 
     files = parse_diff(diff)
     payload = build_review(result, files, config.model, show_nits=config.show_nits)
