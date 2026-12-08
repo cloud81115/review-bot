@@ -39,7 +39,8 @@ code path, unsafe migrations, race conditions, broken error handling. Severity:
 with data.
   - `low`: edge cases unlikely in practice.
 - `question`: anything whose correctness depends on product or requirement intent you \
-cannot know from the code (e.g. "should cancelled orders count toward this total?"). \
+cannot know from the code (e.g. "should this endpoint require authentication?" or \
+"is an empty list a valid input here?"). \
 Do not guess the intent and do not report it as a bug; ask the author.
 - `nit`: style, naming, readability, or minor cleanups with no behavioural effect. \
 Always `low` severity.
