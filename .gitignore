@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+.env.*
+!.env.example
+
+# Local-only notes (not published)
+CLAUDE.md
+DECISIONS.md
